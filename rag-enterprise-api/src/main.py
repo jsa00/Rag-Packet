@@ -14,6 +14,8 @@ from shared.core.exception_handlers import register_exception_handlers
 from shared.core.logger import get_logger
 from shared.core.vector_store import get_vector_store
 
+from chatbot.router import router as chatbot_router
+
 logger = get_logger("app.main")
 
 
@@ -66,5 +68,5 @@ app = FastAPI(
 # 전역 예외 핸들러 등록 (어떤 오류든 APIResponse.fail 형식으로 응답)
 register_exception_handlers(app)
 
-# 라우터 등록은 2~4단계에서 추가
-# app.include_router(chatbot_router)
+# 라우터 등록
+app.include_router(chatbot_router)
