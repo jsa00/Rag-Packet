@@ -35,7 +35,7 @@ def get_llm() -> BaseChatModel:
         model=settings.LLM_MODEL,
         model_provider=settings.LLM_PROVIDER,
         api_key=settings.API_KEY,
-        reasoning_effort=settings.REASONING_EFFORT,  # 추론 모델(gpt-5 계열)이 얼마나 깊게 생각할지
+        reasoning_effort=settings.REASONING_EFFORT,  # 추론 모델이 답하기 전에 얼마나 깊게 생각할지
     )
 
 
