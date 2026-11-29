@@ -26,6 +26,7 @@ FastAPI · LangChain · PGVector 기반으로 공통 인프라 위에 사내 규
 Rag-Packet/
 ├── docs/img/                     # README·PR용 실행 캡처
 └── rag-enterprise-api/
+    ├── .env.example              # 환경변수 예시 (복사해서 .env 생성, 실제 값은 커밋 금지)
     ├── data/                     # 샘플 규정 문서 (lifespan이 생성)
     ├── pyproject.toml / uv.lock
     └── src/
@@ -46,34 +47,29 @@ Rag-Packet/
 
 **1. PGVector 컨테이너 실행** (최초 1회 생성, 이후 `docker start rag-pgvector`)
 
+`<DB 사용자>`, `<DB 비밀번호>`, `<DB 이름>`은 직접 정한 값으로 바꿔서 실행합니다.
+
 ```bash
 docker run -d --name rag-pgvector \
-  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
+  -e POSTGRES_USER=<DB 사용자> -e POSTGRES_PASSWORD=<DB 비밀번호> -e POSTGRES_DB=<DB 이름> \
   -p 5433:5432 -v rag_pgvector_data:/var/lib/postgresql/data \
   pgvector/pgvector:pg17
 ```
 
-**2. 환경변수 설정** — `rag-enterprise-api/.env`
+**2. 환경변수 설정**
 
-```env
-OPENAI_API_KEY="sk-..."
-EMBEDDING_MODEL="text-embedding-3-small"
-LLM_PROVIDER="openai"
-LLM_MODEL="gpt-6-luna"
-REASONING_EFFORT="low"
+`rag-enterprise-api/.env.example`을 복사해 `.env`를 만들고, `<...>` 자리에 본인 값(OpenAI API 키, 1단계에서 정한 DB 정보)을 채웁니다.
 
-DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5433/postgres"
-CHATBOT_COLLECTION="company_policies"
-RECOMMEND_COLLECTION="product_catalog"
-
-LOGGING_MODE="info"
-LOGGER_NAME="rag-api"
+```bash
+cd rag-enterprise-api
+cp .env.example .env
 ```
+
+> `.env`에는 API 키와 DB 비밀번호가 들어가므로 `.gitignore`로 커밋에서 제외되어 있습니다.
 
 **3. 의존성 설치 및 서버 실행** — 반드시 `rag-enterprise-api` 폴더에서 실행
 
 ```bash
-cd rag-enterprise-api
 uv sync
 uv run uvicorn main:app --app-dir src --reload
 ```

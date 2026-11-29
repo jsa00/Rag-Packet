@@ -29,10 +29,8 @@ class Settings:
     # PostgreSQL(PGVector) 접속 정보
     # 형식: postgresql+psycopg://사용자:비밀번호@호스트:포트/DB이름
     # "+psycopg"는 SQLAlchemy(PGVector 내부)에게 psycopg3 드라이버를 쓰라고 알려 주는 부분
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql+psycopg://postgres:postgres@localhost:5433/postgres",  # rag-pgvector 컨테이너와 같은 값
-    )
+    # 계정·비밀번호가 들어가는 값이라 코드에 기본값을 두지 않는다. 반드시 .env에서 설정한다.
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
     # 도메인별 컬렉션 분리
     # 컬렉션 = 같은 테이블 안에서 문서 묶음을 나누는 이름표. 챗봇 문서와 상품 문서가 섞이지 않는다.
