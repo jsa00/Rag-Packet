@@ -8,7 +8,7 @@ FastAPI · LangChain · PGVector 기반으로 공통 인프라 위에 사내 규
 | 1 | 공통 인프라 및 애플리케이션 뼈대 구축 | (lifespan · 전역 예외 처리) | ✅ 완료 |
 | 2 | 임베딩을 이용한 사내 규정 챗봇 | `/v1/chatbot/*` | ✅ 완료 |
 | 3 | 고객 활동 로그 기반 하이브리드 상품 추천 | `/v1/recommend/*` | ✅ 완료 |
-| 4 | RAGAS 기반 RAG 정량 평가 및 회귀 검증 | `/v1/evaluations/*` | ⏳ 예정 |
+| 4 | RAGAS 기반 RAG 정량 평가 및 회귀 검증 | `/v1/evaluations/*` | ✅ 완료 (회귀 검증 한계 분석 포함) |
 
 ---
 
@@ -211,4 +211,60 @@ Swagger UI: http://127.0.0.1:8000/docs
 
 ## 4️⃣ RAGAS 기반 RAG 정량 평가 및 회귀 검증 시스템
 
-> 진행 예정
+### 구현 내용
+
+| 구현 항목 | 설명 |
+|---|---|
+| Golden QA · 파이프라인 수집 | 질의 유형별(exact_keyword · single_hop · multi_hop) 평가셋을 `data/eval_golden_dataset.json`에서 로드(없으면 생성), `vector_only`(Baseline)와 `hybrid_rerank`(Improved) 모드별 검색 문맥(`contexts`)·답변(`answer`) 수집 |
+| 공정 비교 구조 | 두 모드는 **검색 방식만 다르고 답변은 같은 프롬프트로 생성**, hybrid의 문맥은 Re-ranking 순서 그대로 사용 → 지표 차이가 검색 개선 효과만 반영 |
+| RAGAS 4대 지표 | `LangchainLLMWrapper`·`LangchainEmbeddingsWrapper` + HuggingFace `Dataset`(question·contexts·answer·ground_truth)으로 context_precision · context_recall · faithfulness · answer_relevancy 측정, 측정 실패(NaN)는 0.0으로 정리 |
+| 실패 원인 진단 | 임계치(기본 0.7) 대조로 검색 → 환각 → 적합도 순서로 `RETRIEVAL_FAILURE` / `HALLUCINATION_FAILURE` / `IRRELEVANT_ANSWER` / `PASS` 판정 및 처방전 반환 |
+| 회귀 검증 | 두 모드 평균 지표의 개선 폭(`improvement_delta`)을 계산하고, 모든 지표가 허용 오차(-0.02) 이상이면 `regression_passed: true` |
+
+| Method | Endpoint | 설명 |
+|---|---|---|
+| GET | `/v1/evaluations/dataset` | Golden QA 평가셋 조회 |
+| POST | `/v1/evaluations/run` | 지정 파이프라인 RAGAS 평가 + 실패 원인 진단 |
+| POST | `/v1/evaluations/regression` | Baseline 대비 Improved 회귀 검증 리포트 |
+
+### 실행 결과
+
+**① Golden QA 평가셋 — `/v1/evaluations/dataset`**
+
+![Golden QA 평가셋](docs/img/04_evaluation/01_dataset.png)
+
+**② vector_only 평가 — `/v1/evaluations/run`**
+
+순수 벡터 검색만 쓰는 Baseline에서 QA-003(multi_hop)의 정답 모델이 검색되지 않아 `context_recall: 0.0` → **`RETRIEVAL_FAILURE`**로 진단되고, BM25·Pre-filtering 처방전이 반환됩니다.
+
+![vector_only 평가](docs/img/04_evaluation/02_run_vector_only.png)
+
+**③ 회귀 검증 — `/v1/evaluations/regression`**
+
+![회귀 검증](docs/img/04_evaluation/03_regression.png)
+
+### ⚠️ 회귀 검증 결과와 한계 분석
+
+이 환경에서는 `regression_passed: true`를 재현하지 못했습니다. 평가 시스템(수집 · 측정 · 진단 · 회귀 판정)은 정상 동작하지만, 실행 조건 때문에 Improved 파이프라인의 개선 폭이 측정되지 않았습니다.
+
+**실행별 `improvement_delta` (같은 코드 반복 실행)**
+
+| 실행 | context_precision | context_recall | faithfulness | answer_relevancy | regression_passed |
+|---|---|---|---|---|---|
+| 1회 | -0.0556 | 0.0 | +0.0310 | -0.0498 | false |
+| 2회 | 0.0 | 0.0 | -0.0231 | -0.0811 | false |
+| 3회 (캡처) | -0.0556 | 0.0 | -0.0592 | -0.1404 | false |
+
+**원인**
+
+1. **채점 LLM의 temperature 제약** — RAGAS는 채점 시 temperature를 0.01·0.3으로 바꿔 호출하는데, 사용 모델(`gpt-6-luna`, 추론 모델)은 기본값 1만 허용해 그대로는 채점이 전부 실패(400 에러, 지표 NaN)합니다. `bypass_temperature=True`로 우회했지만 채점이 temperature 1로 돌아 **같은 입력도 실행마다 점수가 ±0.05 안팎으로 흔들립니다.** 통과 기준(-0.02)보다 흔들림이 큽니다.
+2. **평가셋이 작고 Baseline이 이미 강함** — 문항이 3개뿐이고, QA-001·QA-002는 순수 벡터 검색으로도 정답 상품을 찾습니다(context_recall 1.0). 하이브리드가 더 올라갈 여지가 거의 없어 차이가 노이즈에 묻힙니다.
+3. **QA-003 정답이 특정 모델에 고정됨** — 정답이 45만원 이하 TS4 모델 17개 중 임의의 2개(`KR0032`, `KR0064`)를 지목하므로, 두 파이프라인 모두 다른 적합 모델을 찾으면 recall이 0이 됩니다.
+
+**구현 중 바로잡은 점**
+
+- 튜터 원본 코드 그대로 실행 시 위 1번 때문에 4개 지표가 모두 `null`이 되고, NaN 비교(`NaN < 0.7`은 항상 False) 때문에 **지표 없이 전 문항이 `PASS`로 오판**되는 문제를 확인해 NaN → 0.0 처리를 추가했습니다.
+- QA-002 정답의 `27UQ850V-KR0058`은 KVM 스위치가 없는 모델이라 정답에서 제외했습니다(질문 조건을 모두 만족하는 모델은 `KR0002` 하나).
+- hybrid 모드가 RRF 순서의 문맥과 Re-ranking 결과 답변을 섞어 쓰던 구조를 같은 순서로 맞추고, 두 모드의 답변 생성 방식을 통일했습니다.
+
+**개선 방향** — 평가셋을 질의 유형별로 늘려 노이즈를 줄이고, 벡터 검색만으로는 구분하기 어려운 파생 모델·예산 조건 문항을 추가하며, temperature를 지정할 수 있는 채점 전용 모델을 따로 두는 방식을 고려할 수 있습니다.
