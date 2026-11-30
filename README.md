@@ -7,7 +7,7 @@ FastAPI · LangChain · PGVector 기반으로 공통 인프라 위에 사내 규
 |---|---|---|---|
 | 1 | 공통 인프라 및 애플리케이션 뼈대 구축 | (lifespan · 전역 예외 처리) | ✅ 완료 |
 | 2 | 임베딩을 이용한 사내 규정 챗봇 | `/v1/chatbot/*` | ✅ 완료 |
-| 3 | 고객 활동 로그 기반 하이브리드 상품 추천 | `/v1/recommend/*` | ⏳ 예정 |
+| 3 | 고객 활동 로그 기반 하이브리드 상품 추천 | `/v1/recommend/*` | ✅ 완료 |
 | 4 | RAGAS 기반 RAG 정량 평가 및 회귀 검증 | `/v1/evaluations/*` | ⏳ 예정 |
 
 ---
@@ -27,7 +27,7 @@ Rag-Packet/
 ├── docs/img/                     # README·PR용 실행 캡처
 └── rag-enterprise-api/
     ├── .env.example              # 환경변수 예시 (복사해서 .env 생성, 실제 값은 커밋 금지)
-    ├── data/                     # 샘플 규정 문서 (lifespan이 생성)
+    ├── data/                     # 샘플 규정 문서(lifespan이 생성), 상품 카탈로그 korean_products.json
     ├── pyproject.toml / uv.lock
     └── src/
         ├── main.py               # 앱 진입점: lifespan, 예외 핸들러·라우터 등록
@@ -160,7 +160,54 @@ Swagger UI: http://127.0.0.1:8000/docs
 
 ## 3️⃣ 고객 활동 로그 기반 하이브리드 상품 추천 시스템
 
-> 진행 예정
+### 구현 내용
+
+| 구현 항목 | 설명 |
+|---|---|
+| 배치 증분 적재 | `data/korean_products.json`(1,000건)을 본문(`page_content`: 모델코드·스펙·설명·리뷰)과 메타데이터(`KoreanProductMetadata`)로 변환, 이미 저장된 `product_id`는 건너뛰고 100건 단위로 나눠 적재 |
+| 모델코드 토크나이저 · BM25 | 하이픈·슬래시를 보존하고 하이픈 모델코드는 조각 토큰(`16zd90sp-kr0193` → `16zd90sp`, `kr0193`)을 추가하는 토크나이저 + `BM25Okapi` 키워드 검색 |
+| 하이브리드 RRF | BM25 순위와 PGVector 코사인 유사도 순위를 `가중치 × 1 / (k + 순위)` 가중치 RRF 수식으로 결합, 카테고리(`$eq`)·예산(`$lte`) JSONB Pre-filtering |
+| Query Rewrite | 고객 활동 로그(최근 검색·클릭·관심 카테고리·예산)를 LLM으로 분석해 BM25용 `keyword_query`와 벡터용 `semantic_query`로 이원화 변환 |
+| Re-ranking | 1차 후보를 LLM이 고객 요청과 세부 대조해 재정렬하고, 1줄 압축 스펙과 활동 로그·리뷰 기반 추천 사유 생성 |
+
+| Method | Endpoint | 설명 |
+|---|---|---|
+| POST | `/v1/recommend/catalog/sync` | 상품 카탈로그 1,000건 배치 증분 적재 |
+| POST | `/v1/recommend/search/hybrid` | BM25 + PGVector 가중치 RRF 하이브리드 검색 |
+| POST | `/v1/recommend/personalized` | Query Rewrite → 하이브리드 검색 → Re-ranking 개인화 추천 |
+
+### 실행 결과
+
+**① 카탈로그 동기화 서버 로그 — 1차 1,000건 배치 적재 → 2차 전부 스킵**
+
+1차 호출에서 100건씩 10번 나눠 적재하고, 2차 호출에서는 배치 적재 로그 없이 바로 응답합니다.
+
+![카탈로그 동기화 로그](docs/img/03_recommend/01_sync_log.png)
+
+**② `/v1/recommend/catalog/sync` 1차 호출 — 1,000건 신규 적재**
+
+![카탈로그 동기화 1차](docs/img/03_recommend/02_sync_1st.png)
+
+**③ 같은 파일로 재호출 — 1,000건 전부 스킵**
+
+이미 저장된 `product_id`와 비교해 임베딩 API를 호출하지 않습니다. (`skipped_existing_count: 1000`)
+
+![카탈로그 동기화 재호출](docs/img/03_recommend/03_sync_2nd_skipped.png)
+
+**④ 하이브리드 검색 — `/v1/recommend/search/hybrid`**
+
+같은 라인업 파생 모델이 14개 있지만, 질의한 모델코드 `16ZD90SP-KR0193`이 BM25 1위로 잡혀 최종 RRF 1위에 오릅니다.
+벡터 검색만으로는 4위였던 상품이 하이브리드 결합으로 1위가 된 결과입니다.
+
+![하이브리드 검색](docs/img/03_recommend/04_hybrid.png)
+
+**⑤ 활동 로그 기반 개인화 추천 — `/v1/recommend/personalized`**
+
+활동 로그가 키워드·시맨틱 질의로 이원화되고, 재정렬된 추천마다 1줄 압축 스펙과 활동 로그·구매자 리뷰를 근거로 한 추천 사유가 붙습니다.
+
+![개인화 추천](docs/img/03_recommend/05_personalized.png)
+
+---
 
 ## 4️⃣ RAGAS 기반 RAG 정량 평가 및 회귀 검증 시스템
 
