@@ -2,7 +2,7 @@
 # main.py
 - FastAPI 앱 생성, 수명주기(lifespan), 예외 핸들러·라우터 등록을 담당하는 진입점
 - 실행 (rag-enterprise-api 폴더에서):
-    uv run uvicorn main:app --app-dir src --reload
+  uv run uvicorn main:app --app-dir src --reload
   --app-dir src: src 폴더를 import 기준 경로로 잡아서 `from shared.core...`가 동작하게 한다.
 """
 
@@ -15,6 +15,7 @@ from shared.core.logger import get_logger
 from shared.core.vector_store import get_vector_store
 
 from chatbot.router import router as chatbot_router
+from recommend.router import router as recommend_router
 
 logger = get_logger("app.main")
 
@@ -70,3 +71,4 @@ register_exception_handlers(app)
 
 # 라우터 등록
 app.include_router(chatbot_router)
+app.include_router(recommend_router)
